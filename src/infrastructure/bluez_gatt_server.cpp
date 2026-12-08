@@ -48,6 +48,7 @@ constexpr const char * kIntrospectionXml =
   "    <property name='Type' type='s' access='read'/>"
   "    <property name='LocalName' type='s' access='read'/>"
   "    <property name='ServiceUUIDs' type='as' access='read'/>"
+  "    <property name='Discoverable' type='b' access='read'/>"
   "  </interface>"
   "</node>";
 }  // namespace
@@ -317,6 +318,7 @@ GVariant * BluezGattServer::on_get_property(
     if (g_strcmp0(property_name, "Type") == 0) return g_variant_new_string("peripheral");
     if (g_strcmp0(property_name, "LocalName") == 0) return g_variant_new_string("TurtleBot-BLE");
     if (g_strcmp0(property_name, "ServiceUUIDs") == 0) return g_variant_new_strv(uuids, -1);
+    if (g_strcmp0(property_name, "Discoverable") == 0) return g_variant_new_boolean(TRUE);
   }
   return nullptr;
 }
