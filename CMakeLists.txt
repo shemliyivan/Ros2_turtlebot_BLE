@@ -13,6 +13,7 @@ find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GLIB REQUIRED glib-2.0 gio-2.0)
 
@@ -32,6 +33,7 @@ ament_target_dependencies(${PROJECT_NAME}_core
   rclcpp
   std_msgs
   geometry_msgs
+  sensor_msgs
 )
 target_link_libraries(${PROJECT_NAME}_core
   ${GLIB_LIBRARIES}

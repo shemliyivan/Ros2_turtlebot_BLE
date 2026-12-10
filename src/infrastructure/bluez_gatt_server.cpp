@@ -1,5 +1,6 @@
 #include "turtle_ble/infrastructure/bluez_gatt_server.hpp"
 
+#include <algorithm>
 #include <cstring>
 
 namespace turtle_ble::infrastructure
@@ -7,15 +8,20 @@ namespace turtle_ble::infrastructure
 
 namespace
 {
-constexpr const char * kAppPath     = "/org/bluez/turtle_ble";
-constexpr const char * kServicePath = "/org/bluez/turtle_ble/service0";
-constexpr const char * kTxCharPath  = "/org/bluez/turtle_ble/service0/char0";
-constexpr const char * kRxCharPath  = "/org/bluez/turtle_ble/service0/char1";
-constexpr const char * kAdvPath     = "/org/bluez/turtle_ble/adv0";
+constexpr const char * kAppPath            = "/org/bluez/turtle_ble";
+constexpr const char * kServicePath        = "/org/bluez/turtle_ble/service0";
+constexpr const char * kTxCharPath         = "/org/bluez/turtle_ble/service0/char0";
+constexpr const char * kRxCharPath         = "/org/bluez/turtle_ble/service0/char1";
+constexpr const char * kBatteryServicePath = "/org/bluez/turtle_ble/service1";
+constexpr const char * kBatteryCharPath    = "/org/bluez/turtle_ble/service1/char0";
+constexpr const char * kAdvPath            = "/org/bluez/turtle_ble/adv0";
 
-constexpr const char * kServiceUuid = "0000ffe0-0000-1000-8000-00805f9b34fb";
-constexpr const char * kTxCharUuid  = "0000ffe1-0000-1000-8000-00805f9b34fb";
-constexpr const char * kRxCharUuid  = "0000ffe2-0000-1000-8000-00805f9b34fb";
+constexpr const char * kServiceUuid        = "0000ffe0-0000-1000-8000-00805f9b34fb";
+constexpr const char * kTxCharUuid         = "0000ffe1-0000-1000-8000-00805f9b34fb";
+constexpr const char * kRxCharUuid         = "0000ffe2-0000-1000-8000-00805f9b34fb";
+// Стандартний Bluetooth SIG Battery Service (BAS): 0x180F / Battery Level 0x2A19
+constexpr const char * kBatteryServiceUuid = "0000180f-0000-1000-8000-00805f9b34fb";
+constexpr const char * kBatteryCharUuid    = "00002a19-0000-1000-8000-00805f9b34fb";
 
 constexpr const char * kIntrospectionXml =
   "<node>"
@@ -144,6 +150,35 @@ void BluezGattServer::notify_feedback(const std::string & payload)
     nullptr);
 }
 
+void BluezGattServer::notify_battery(uint8_t percent)
+{
+  const uint8_t clamped = std::min<uint8_t>(percent, 100);
+  const bool changed = !has_battery_value_ || (clamped != last_battery_percent_);
+  last_battery_percent_ = clamped;
+  has_battery_value_ = true;
+
+  if (!changed || !battery_notify_enabled_ || dbus_conn_ == nullptr) {
+    return;
+  }
+
+  GVariantBuilder changed_builder;
+  g_variant_builder_init(&changed_builder, G_VARIANT_TYPE("a{sv}"));
+  GVariant * byte_array = g_variant_new_fixed_array(
+    G_VARIANT_TYPE_BYTE, &last_battery_percent_, 1, sizeof(guint8));
+  g_variant_builder_add(&changed_builder, "{sv}", "Value", byte_array);
+
+  GVariantBuilder invalidated_builder;
+  g_variant_builder_init(&invalidated_builder, G_VARIANT_TYPE("as"));
+
+  g_dbus_connection_emit_signal(
+    dbus_conn_, nullptr, kBatteryCharPath,
+    "org.freedesktop.DBus.Properties", "PropertiesChanged",
+    g_variant_new(
+      "(sa{sv}as)", "org.bluez.GattCharacteristic1",
+      &changed_builder, &invalidated_builder),
+    nullptr);
+}
+
 void BluezGattServer::register_dbus_objects()
 {
   static const GDBusInterfaceVTable vtable = {on_method_call, on_get_property, nullptr, {0}};
@@ -156,6 +191,10 @@ void BluezGattServer::register_dbus_objects()
     dbus_conn_, kTxCharPath, node_info_->interfaces[2], &vtable, this, nullptr, nullptr);
   g_dbus_connection_register_object(
     dbus_conn_, kRxCharPath, node_info_->interfaces[2], &vtable, this, nullptr, nullptr);
+  g_dbus_connection_register_object(
+    dbus_conn_, kBatteryServicePath, node_info_->interfaces[1], &vtable, this, nullptr, nullptr);
+  g_dbus_connection_register_object(
+    dbus_conn_, kBatteryCharPath, node_info_->interfaces[2], &vtable, this, nullptr, nullptr);
   g_dbus_connection_register_object(
     dbus_conn_, kAdvPath, node_info_->interfaces[3], &vtable, this, nullptr, nullptr);
 }
@@ -174,7 +213,7 @@ void BluezGattServer::register_gatt_application()
         self->log_error(std::string("GattManager1 помилка: ") + e->message);
         g_error_free(e);
       } else {
-        self->log_info("GATT-сервер (0xFFE0) успішно зареєстровано в BlueZ!");
+        self->log_info("GATT-сервер (0xFFE0 + Battery 0x180F) успішно зареєстровано в BlueZ!");
         g_variant_unref(ret);
       }
     },
@@ -247,6 +286,28 @@ void BluezGattServer::on_method_call(
       g_variant_builder_add(&root, "{oa{sa{sv}}}", kRxCharPath, &ifaces);
     }
 
+    {
+      GVariantBuilder ifaces, props;
+      g_variant_builder_init(&ifaces, G_VARIANT_TYPE("a{sa{sv}}"));
+      g_variant_builder_init(&props, G_VARIANT_TYPE("a{sv}"));
+      g_variant_builder_add(&props, "{sv}", "UUID", g_variant_new_string(kBatteryServiceUuid));
+      g_variant_builder_add(&props, "{sv}", "Primary", g_variant_new_boolean(TRUE));
+      g_variant_builder_add(&ifaces, "{sa{sv}}", "org.bluez.GattService1", &props);
+      g_variant_builder_add(&root, "{oa{sa{sv}}}", kBatteryServicePath, &ifaces);
+    }
+
+    {
+      const gchar * flags[] = {"read", "notify", nullptr};
+      GVariantBuilder ifaces, props;
+      g_variant_builder_init(&ifaces, G_VARIANT_TYPE("a{sa{sv}}"));
+      g_variant_builder_init(&props, G_VARIANT_TYPE("a{sv}"));
+      g_variant_builder_add(&props, "{sv}", "UUID", g_variant_new_string(kBatteryCharUuid));
+      g_variant_builder_add(&props, "{sv}", "Service", g_variant_new_object_path(kBatteryServicePath));
+      g_variant_builder_add(&props, "{sv}", "Flags", g_variant_new_strv(flags, -1));
+      g_variant_builder_add(&ifaces, "{sa{sv}}", "org.bluez.GattCharacteristic1", &props);
+      g_variant_builder_add(&root, "{oa{sa{sv}}}", kBatteryCharPath, &ifaces);
+    }
+
     g_dbus_method_invocation_return_value(
       invocation, g_variant_new("(a{oa{sa{sv}}})", &root));
     return;
@@ -266,6 +327,14 @@ void BluezGattServer::on_method_call(
   }
 
   if (g_strcmp0(method_name, "ReadValue") == 0) {
+    if (g_strcmp0(object_path, kBatteryCharPath) == 0) {
+      GVariant * arr = self->has_battery_value_
+        ? g_variant_new_fixed_array(
+            G_VARIANT_TYPE_BYTE, &self->last_battery_percent_, 1, sizeof(guint8))
+        : g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, nullptr, 0, sizeof(guint8));
+      g_dbus_method_invocation_return_value(invocation, g_variant_new("(@ay)", arr));
+      return;
+    }
     GVariant * arr = g_variant_new_fixed_array(
       G_VARIANT_TYPE_BYTE, self->last_feedback_.data(),
       self->last_feedback_.size(), sizeof(guint8));
@@ -274,15 +343,25 @@ void BluezGattServer::on_method_call(
   }
 
   if (g_strcmp0(method_name, "StartNotify") == 0) {
-    self->notify_enabled_ = true;
-    self->log_info("BLE Notify [0xFFE2] підписка: УВІМКНЕНО");
+    if (g_strcmp0(object_path, kBatteryCharPath) == 0) {
+      self->battery_notify_enabled_ = true;
+      self->log_info("BLE Notify [0x2A19 Battery] підписка: УВІМКНЕНО");
+    } else {
+      self->notify_enabled_ = true;
+      self->log_info("BLE Notify [0xFFE2] підписка: УВІМКНЕНО");
+    }
     g_dbus_method_invocation_return_value(invocation, nullptr);
     return;
   }
 
   if (g_strcmp0(method_name, "StopNotify") == 0) {
-    self->notify_enabled_ = false;
-    self->log_info("BLE Notify [0xFFE2] підписка: ВИМКНЕНО");
+    if (g_strcmp0(object_path, kBatteryCharPath) == 0) {
+      self->battery_notify_enabled_ = false;
+      self->log_info("BLE Notify [0x2A19 Battery] підписка: ВИМКНЕНО");
+    } else {
+      self->notify_enabled_ = false;
+      self->log_info("BLE Notify [0xFFE2] підписка: ВИМКНЕНО");
+    }
     g_dbus_method_invocation_return_value(invocation, nullptr);
     return;
   }
@@ -311,6 +390,16 @@ GVariant * BluezGattServer::on_get_property(
     const gchar * flags[] = {"notify", "read", nullptr};
     if (g_strcmp0(property_name, "UUID") == 0) return g_variant_new_string(kRxCharUuid);
     if (g_strcmp0(property_name, "Service") == 0) return g_variant_new_object_path(kServicePath);
+    if (g_strcmp0(property_name, "Flags") == 0) return g_variant_new_strv(flags, -1);
+  }
+  if (g_strcmp0(object_path, kBatteryServicePath) == 0) {
+    if (g_strcmp0(property_name, "UUID") == 0) return g_variant_new_string(kBatteryServiceUuid);
+    if (g_strcmp0(property_name, "Primary") == 0) return g_variant_new_boolean(TRUE);
+  }
+  if (g_strcmp0(object_path, kBatteryCharPath) == 0) {
+    const gchar * flags[] = {"read", "notify", nullptr};
+    if (g_strcmp0(property_name, "UUID") == 0) return g_variant_new_string(kBatteryCharUuid);
+    if (g_strcmp0(property_name, "Service") == 0) return g_variant_new_object_path(kBatteryServicePath);
     if (g_strcmp0(property_name, "Flags") == 0) return g_variant_new_strv(flags, -1);
   }
   if (g_strcmp0(object_path, kAdvPath) == 0) {

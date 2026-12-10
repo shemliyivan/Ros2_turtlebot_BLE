@@ -4,6 +4,7 @@
 #include <gio/gio.h>
 #include <glib.h>
 
+#include <cstdint>
 #include <string>
 
 #include "turtle_ble/interfaces/i_ble_gatt_server.hpp"
@@ -23,6 +24,7 @@ public:
   bool start() override;
   void process_events() override;
   void notify_feedback(const std::string & payload) override;
+  void notify_battery(uint8_t percent) override;
 
   void set_on_write_callback(WriteCallback cb) override;
   void set_logger_callback(LogCallback cb) override;
@@ -48,6 +50,9 @@ private:
   GDBusNodeInfo * node_info_{nullptr};
   bool notify_enabled_{false};
   std::string last_feedback_{"ACK:READY;V:0.00;W:0.00"};
+  bool battery_notify_enabled_{false};
+  uint8_t last_battery_percent_{0};
+  bool has_battery_value_{false};
 
   WriteCallback on_write_cb_;
   LogCallback logger_cb_;

@@ -5,7 +5,7 @@ A Clean Architecture ROS 2 C++ package that implements a custom Bluetooth Low En
 ## Architecture & Nodes
 
 The package is divided into three layers (`domain`, `infrastructure`, `nodes`) and provides three executables:
-- **`ble_receiver_node`** (`main_ble_receiver.cpp`): Registers the BlueZ GATT Server (`0xFFE0`) and LE Advertisement (`TurtleBot-BLE`, `Discoverable = TRUE`) via System D-Bus. Publishes incoming commands to `/ble_raw_packets` and pushes `/ble_feedback` notifications to the client.
+- **`ble_receiver_node`** (`main_ble_receiver.cpp`): Registers the BlueZ GATT Server (`0xFFE0` control service + standard Bluetooth SIG Battery Service `0x180F` / `0x2A19`) and LE Advertisement (`TurtleBot-BLE`, `Discoverable = TRUE`) via System D-Bus. Publishes incoming commands to `/ble_raw_packets`, pushes `/ble_feedback` notifications to `0xFFE2`, and subscribes to `/battery_state` (`sensor_msgs/msg/BatteryState`, BestEffort QoS) to expose live battery percentage (`0–100%`) over `0x2A19`.
 - **`motion_controller_node`** (`main_motion_controller.cpp`): Subscribes to `/ble_raw_packets`, parses velocity frames, and publishes `geometry_msgs/msg/Twist` messages to `/cmd_vel` (real robot) and `/turtle1/cmd_vel` (`turtlesim`).
 - **`ble_feedback_node`** (`main_ble_feedback.cpp`): Subscribes to `/cmd_vel`, classifies the kinematic state (`STOPPED`, `FORWARD`, `BACKWARD`, `TURN_LEFT`, `TURN_RIGHT`, `MANEUVER`), and publishes telemetry to `/ble_feedback`.
 
@@ -36,9 +36,11 @@ ros2_ws/
 
 | Entity | UUID | Properties | Format / Example |
 | :--- | :--- | :--- | :--- |
-| **GATT Service** | `0000ffe0-0000-1000-8000-00805f9b34fb` | Primary | — |
+| **GATT Service (Control)** | `0000ffe0-0000-1000-8000-00805f9b34fb` | Primary | — |
 | **TX Characteristic** | `0000ffe1-0000-1000-8000-00805f9b34fb` | `write`, `write-without-response` | `V:<linear>;W:<angular>` (e.g., `V:0.22;W:-1.50`) |
 | **RX Characteristic** | `0000ffe2-0000-1000-8000-00805f9b34fb` | `notify`, `read` | `ACK:<STATE>;V:<v>;W:<w>` (e.g., `ACK:FORWARD;V:0.22;W:0.00`) |
+| **Battery Service (SIG BAS)** | `0000180f-0000-1000-8000-00805f9b34fb` | Primary | — |
+| **Battery Level** | `00002a19-0000-1000-8000-00805f9b34fb` | `read`, `notify` | 1-byte `uint8` (`0–100`, e.g., `0x53` = `83%`) from `/battery_state` |
 
 ---
 
@@ -54,8 +56,11 @@ sudo apt-get install -y \
   pkg-config \
   ros-${ROS_DISTRO}-rclcpp \
   ros-${ROS_DISTRO}-std-msgs \
-  ros-${ROS_DISTRO}-geometry-msgs
+  ros-${ROS_DISTRO}-geometry-msgs \
+  ros-${ROS_DISTRO}-sensor-msgs
 ```
+
+> **Official TurtleBot3 Driver (Required on the Robot):** On the physical TurtleBot3 Burger, the official ROBOTIS ROS 2 bringup driver (`turtlebot3_bringup` / `turtlebot3_node`, launched via `ros2 launch turtlebot3_bringup robot.launch.py`) must be installed and running. It interfaces with the `OpenCR1.0` board over USB Serial, consumes `/cmd_vel` commands for the Dynamixel motors, and publishes battery voltage/percentage to `/battery_state`.
 
 ---
 
@@ -66,7 +71,7 @@ sudo apt-get install -y \
 ```bash
 mkdir -p ~/ros2_ws/src
 cd ~/ros2_ws/src
-git clone [https://github.com/shemliyivan/Ros2_turtlebot_BLE.git](https://github.com/shemliyivan/Ros2_turtlebot_BLE.git) turtle_ble
+git clone https://github.com/shemliyivan/Ros2_turtlebot_BLE.git turtle_ble
 
 cd ~/ros2_ws
 rm -rf build/ install/ log/           # Optional: clean rebuild
@@ -195,6 +200,9 @@ ros2 launch turtlebot3_bringup robot.launch.py
 source /opt/ros/foxy/setup.bash
 export ROS_DOMAIN_ID=30
 ros2 run turtlesim turtlesim_node
+
+# Optional: test Battery Service (0x180F / 0x2A19) without a physical robot:
+ros2 topic pub /battery_state sensor_msgs/msg/BatteryState "{percentage: 0.78, voltage: 12.1}" -r 1
 ```
 
 ---

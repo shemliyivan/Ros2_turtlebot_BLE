@@ -1,5 +1,7 @@
 #include "turtle_ble/domain/protocol_codec.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 namespace turtle_ble::domain
@@ -34,6 +36,22 @@ std::string ProtocolCodec::encode_feedback(const VelocityCommand & cmd)
     cmd.linear_x, cmd.angular_z);
 
   return std::string(buffer);
+}
+
+uint8_t ProtocolCodec::normalize_battery_percent(float percentage, float voltage)
+{
+  constexpr float kMinLipoVoltage = 11.0f;  // 3S LiPo 0%
+  constexpr float kMaxLipoVoltage = 12.6f;  // 3S LiPo 100%
+
+  float pct = 0.0f;
+  if (std::isfinite(percentage) && percentage > 0.0f) {
+    pct = (percentage <= 1.0f) ? (percentage * 100.0f) : percentage;
+  } else if (std::isfinite(voltage) && voltage > 1.0f) {
+    pct = ((voltage - kMinLipoVoltage) / (kMaxLipoVoltage - kMinLipoVoltage)) * 100.0f;
+  }
+
+  pct = std::clamp(pct, 0.0f, 100.0f);
+  return static_cast<uint8_t>(std::lround(pct));
 }
 
 }  // namespace turtle_ble::domain

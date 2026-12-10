@@ -19,6 +19,11 @@ BleReceiverNode::BleReceiverNode(std::unique_ptr<interfaces::IBleGattServer> gat
     "/ble_feedback", 10,
     std::bind(&BleReceiverNode::on_feedback_received, this, std::placeholders::_1));
 
+  // BestEffort QoS приймає повідомлення як від SensorDataQoS, так і від Reliable видавців
+  battery_sub_ = this->create_subscription<sensor_msgs::msg::BatteryState>(
+    "/battery_state", rclcpp::QoS(10).best_effort(),
+    std::bind(&BleReceiverNode::on_battery_state_received, this, std::placeholders::_1));
+
   gatt_server_->set_logger_callback([this](const std::string & text, bool is_error) {
     if (is_error) {
       RCLCPP_ERROR(this->get_logger(), "%s", text.c_str());
@@ -48,6 +53,14 @@ void BleReceiverNode::on_ble_packet_received(const std::string & raw_packet)
 void BleReceiverNode::on_feedback_received(const std_msgs::msg::String::SharedPtr msg)
 {
   gatt_server_->notify_feedback(msg->data);
+}
+
+void BleReceiverNode::on_battery_state_received(
+  const sensor_msgs::msg::BatteryState::SharedPtr msg)
+{
+  const uint8_t percent =
+    domain::ProtocolCodec::normalize_battery_percent(msg->percentage, msg->voltage);
+  gatt_server_->notify_battery(percent);
 }
 
 }  // namespace turtle_ble::nodes

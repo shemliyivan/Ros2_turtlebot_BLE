@@ -1,6 +1,7 @@
 #ifndef TURTLE_BLE__INTERFACES__I_BLE_GATT_SERVER_HPP_
 #define TURTLE_BLE__INTERFACES__I_BLE_GATT_SERVER_HPP_
 
+#include <cstdint>
 #include <functional>
 #include <string>
 
@@ -18,6 +19,7 @@ public:
   virtual bool start() = 0;
   virtual void process_events() = 0;
   virtual void notify_feedback(const std::string & payload) = 0;
+  virtual void notify_battery(uint8_t percent) = 0;
 
   virtual void set_on_write_callback(WriteCallback cb) = 0;
   virtual void set_logger_callback(LogCallback cb) = 0;
